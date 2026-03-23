@@ -94,6 +94,20 @@
         console.log(`【Debug】${currentPageChangeTrigger}触发, 页面类型为 ${pageConfig.currentPageType}`);
     }
 
+    // 在整页导航完成后刷新页面类型和整页翻译，避免 Turbo 跳转后沿用旧配置
+    function refreshPageTranslations(currentPageChangeTrigger) {
+        updatePageConfig(currentPageChangeTrigger);
+        if (!pageConfig.currentPageType) return;
+
+        traverseNode(document.body);
+        transTitle();
+        transBySelector();
+
+        if (FeatureSet.enable_transDesc && CONFIG.DESC_SELECTORS[pageConfig.currentPageType]) {
+            transDesc(CONFIG.DESC_SELECTORS[pageConfig.currentPageType]);
+        }
+    }
+
     // 构建页面设置 pageConfig 对象
     function buildPageConfig(pageType = pageConfig.currentPageType) {
         return {
@@ -171,6 +185,7 @@
                     ? [target] // 否则，仅处理目标节点
                     : [];
             })
+            .filter(node => document.body?.contains(node))
             // 过滤需要忽略的突变节点
             .filter(node =>
                 // 剔除节点元素所在 DOM 树中匹配忽略选择器
@@ -186,11 +201,11 @@
             );
         }
 
-        // 监听 document.body 下 DOM 变化，用于处理节点变化
+        // 监听 DOM 变化（挂在 <html> 上，确保 Turbo 替换 <body> 后 observer 仍然存活）
         new MutationObserver(mutations => {
             handleUrlChange();
             if (pageConfig.currentPageType) processMutations(mutations);
-        }).observe(document.body, CONFIG.OBSERVER_CONFIG);
+        }).observe(document.documentElement, CONFIG.OBSERVER_CONFIG);
     }
 
     /**
@@ -287,6 +302,7 @@
         const url = new URL(window.location.href);
         const { PAGE_MAP, SPECIAL_SITES } = CONFIG;
         const { hostname, pathname } = url;
+        const { rePagePathRepo, rePagePathOrg, rePagePath } = I18N.conf;
 
         // 基础配置 ===============================================
         const site = PAGE_MAP[hostname] || 'github'; // 通过站点映射获取基础类型
@@ -297,11 +313,8 @@
         const isSession = document.body.classList.contains("session-authentication");
         const isHomepage = pathname === '/' && site === 'github';
         const isProfile = document.body.classList.contains("page-profile") || metaLocation === '/<user-name>';
-        const isRepository = /\/<user-name>\/<repo-name>/.test(metaLocation);
-        const isOrganization = /\/<org-login>/.test(metaLocation) || /^\/(?:orgs|organizations)/.test(pathname);
-
-        // 正则配置 ================================================
-        const { rePagePathRepo, rePagePathOrg, rePagePath } = I18N.conf;
+        const isRepository = /\/<user-name>\/<repo-name>/.test(metaLocation) || (rePagePathRepo.test(pathname) && !/^\/(?:orgs|organizations)\//.test(pathname));
+        const isOrganization = /\/<org-login>/.test(metaLocation) || /^\/(?:orgs|organizations)/.test(pathname) || rePagePathOrg.test(pathname);
 
         // 核心判断逻辑 ============================================
         let pageType;
@@ -655,13 +668,23 @@
 
         // 监听 Turbo 完成事件（延迟翻译）
         document.addEventListener('turbo:load', () => {
-            if (!pageConfig.currentPageType) return;
+            refreshPageTranslations('Turbo载入');
+        });
 
-            transTitle(); // 翻译页面标题
-            transBySelector();
+        // Turbo 渲染完成（覆盖后退/前进的缓存恢复，turbo:load 不一定触发）
+        document.addEventListener('turbo:render', () => {
+            refreshPageTranslations('Turbo渲染');
+        });
 
-            if (FeatureSet.enable_transDesc && CONFIG.DESC_SELECTORS[pageConfig.currentPageType]) {
-                transDesc(CONFIG.DESC_SELECTORS[pageConfig.currentPageType]);
+        // 浏览器后退/前进按钮
+        window.addEventListener('popstate', () => {
+            setTimeout(() => refreshPageTranslations('浏览器导航'), 0);
+        });
+
+        // 页面从 BFCache 恢复时（后退到已缓存的整页快照）
+        window.addEventListener('pageshow', (event) => {
+            if (event.persisted) {
+                refreshPageTranslations('BFCache恢复');
             }
         });
 
@@ -671,9 +694,7 @@
 
         // 首次页面翻译
         window.addEventListener('DOMContentLoaded', () => {
-            // 获取当前页面的翻译规则
-            updatePageConfig('首次载入');
-            if (pageConfig.currentPageType) traverseNode(document.body);
+            refreshPageTranslations('首次载入');
 
             // 监视页面变化
             watchUpdate();

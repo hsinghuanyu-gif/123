@@ -60,6 +60,22 @@
         return page;
     }
 
+    function refreshPageTranslations(trigger) {
+        page = initPage();
+        console.log(`${trigger}: page= ${page}`);
+        if (!page) return;
+
+        traverseNode(document.body);
+        transTitle();
+        transBySelector();
+
+        if (page === "repository") { // 倉庫簡介翻譯
+            transDesc(".f4.my-3");
+        } else if (page === "gist") { // Gist 簡介翻譯
+            transDesc(".gist-content [itemprop='about']");
+        }
+    }
+
     /**
      * watchUpdate 函數：監視頁面變化，根據變化的節點進行翻譯
      */
@@ -100,6 +116,7 @@
 
                     // 對每個節點進行篩選，忽略特定選擇器
                     return nodes.filter(node =>
+                        document.body?.contains(node) &&
                         !ignoreMutationSelectors.some(selector => node.parentElement?.closest(selector))
                     );
                 });
@@ -107,11 +124,11 @@
                 // 處理每個變化
                 filteredMutations.forEach(node => traverseNode(node));
             }
-        }).observe(document.body, {
+        }).observe(document.documentElement, {
             characterData: true,
             subtree: true,
             childList: true,
-            attributeFilter: ['value', 'placeholder', 'aria-label', 'data-confirm', 'data-visible-text'], // 僅觀察特定屬性變化
+            attributeFilter: ['value', 'placeholder', 'aria-label', 'data-confirm', 'data-visible-text'],
         });
     }
 
@@ -195,6 +212,7 @@
         };
         const site = siteMapping[url.hostname] || 'github';
         const pathname = url.pathname;
+        const { rePagePathRepo, rePagePathOrg, rePagePath } = I18N.conf;
 
         // 是否登錄
         const isLogin = document.body.classList.contains("logged-in");
@@ -202,12 +220,10 @@
         const analyticsLocation = document.head.querySelector('meta[name="analytics-location"]')?.content || '';
 
         // 判斷頁面類型
-        const isOrganization = /\/<org-login>/.test(analyticsLocation) || /^\/(?:orgs|organizations)/.test(pathname);
-        const isRepository = /\/<user-name>\/<repo-name>/.test(analyticsLocation);
+        const isOrganization = /\/<org-login>/.test(analyticsLocation) || /^\/(?:orgs|organizations)/.test(pathname) || rePagePathOrg.test(pathname);
+        const isRepository = /\/<user-name>\/<repo-name>/.test(analyticsLocation) || rePagePathRepo.test(pathname);
         const isProfile = document.body.classList.contains("page-profile") || analyticsLocation === '/<user-name>';
         const isSession = document.body.classList.contains("session-authentication");
-
-        const { rePagePathRepo, rePagePathOrg, rePagePath } = I18N.conf;
         let t, page = false;
 
         if (isSession) {
@@ -465,11 +481,7 @@
      * init 函數：初始化翻譯功能。
      */
     function init() {
-        // 獲取當前頁面的翻譯規則
-        page = initPage();
-        console.log(`開始page= ${page}`);
-
-        if (page) traverseNode(document.body);
+        refreshPageTranslations('首次載入');
 
         // 監視頁面變化
         watchUpdate();
@@ -489,14 +501,23 @@
 
     // 監聽 Turbo 完成事件
     document.addEventListener('turbo:load', () => {
-        if (page) {
-            transTitle(); // 翻譯頁面標題
-            transBySelector();
-            if (page === "repository") { //倉庫簡介翻譯
-                transDesc(".f4.my-3");
-            } else if (page === "gist") { // Gist 簡介翻譯
-                transDesc(".gist-content [itemprop='about']");
-            }
+        refreshPageTranslations('Turbo 載入');
+    });
+
+    // Turbo 渲染完成（覆蓋後退/前進的緩存恢復，turbo:load 不一定觸發）
+    document.addEventListener('turbo:render', () => {
+        refreshPageTranslations('Turbo 渲染');
+    });
+
+    // 瀏覽器後退/前進按鈕
+    window.addEventListener('popstate', () => {
+        setTimeout(() => refreshPageTranslations('瀏覽器導航'), 0);
+    });
+
+    // 頁面從 BFCache 恢復時（後退到已緩存的整頁快照）
+    window.addEventListener('pageshow', (event) => {
+        if (event.persisted) {
+            refreshPageTranslations('BFCache恢復');
         }
     });
 
